@@ -9,12 +9,56 @@ import {
 } from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 
-// Ordem de preferência: modelos gratuitos mais rápidos e com maior cota/contexto primeiro
+// Modelo mais recente recomendado pela API do Google primeiro, com fallback gratuito
 const GEMINI_MODEL_FALLBACK = [
+  "gemini-3.8-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
-  "gemini-2.0-flash",
 ] as const;
+
+// Dicionário inteligente BR (custo zero, 0ms) para resolver a maior parte do extrato antes de chamar o Gemini
+const BR_MERCHANT_DICTIONARY: Array<{ categoryName: string; pattern: RegExp }> = [
+  {
+    categoryName: "Alimentação",
+    pattern:
+      /\b(ifood|ifd\*|rappi|uber\s*eats|mcdonalds|mc\s*donalds|burger\s*king|outback|madero|starbucks|padaria|panificadora|restaurante|lanchonete|pizzaria|churrascaria|cafe|cafeteria|doceria|sorveteria|acai|açaí|bar\s+do|bistro|bistrô|sushi|poke|habibs|coco\s*bambu|kfc|subway|dominos)\b/i,
+  },
+  {
+    categoryName: "Mercado",
+    pattern:
+      /\b(supermercado|hipermercado|mercado|carrefour|pao\s*de\s*acucar|pão\s*de\s*açúcar|assai|assaí|atacadao|atacadão|extra\s+hiper|sam'?s\s*club|zaffari|angeloni|mundial|guanabara|hortifruti|oba\s*hortifruti|st\s*marche|oxxo|minuto\s*pao|dia\s*super|sacolao|sacolão|acougue|açougue|emporio|empório)\b/i,
+  },
+  {
+    categoryName: "Transporte",
+    pattern:
+      /\b(uber|99app|99\s*pop|99\s*taxi|cabify|indriver|posto\s|shell\s*box|ipiranga|petrobras|br\s*distribuidora|combustivel|combustível|estacionamento|estapar|sem\s*parar|veloe|conectcar|taggy|pedagio|pedágio|azul\s*seguros|porto\s*seguro|oficina|mecanica|mecânica|pneu|lava\s*rapido|metro|metrô|bilhete\s*unico)\b/i,
+  },
+  {
+    categoryName: "Saúde",
+    pattern:
+      /\b(drogasil|droga\s*raia|drogaria|farmacia|farmácia|pacheco|panvel|pague\s*menos|ultrafarma|sao\s*paulo\s*drog|venancio|hospital|clinica|clínica|laboratorio|laboratório|fleury|dasa|lavoisier|delboni|dentista|odonto|medico|médico|psicolog|fisioterap|unimed|amil|sulamerica|bradesco\s*saude|smart\s*fit|smartfit|bluefit|bodytech|wellhub|gympass|totalpass|academia)\b/i,
+  },
+  {
+    categoryName: "Assinaturas",
+    pattern:
+      /\b(netflix|spotify|disney|hbo|max\.com|prime\s*video|amazon\s*prime|globoplay|apple\.com\/bill|icloud|google\s*one|youtube\s*premium|chatgpt|openai|claude|anthropic|cursor|github|vercel|aws|amazon\s*web|microsoft\s*365|adobe|canva|notion|meli\+|meli\s*mais|vivo\s*fibra|claro|tim\s*s\.a|oi\s*fibra|sky|starlink)\b/i,
+  },
+  {
+    categoryName: "Moradia",
+    pattern:
+      /\b(condominio|condomínio|aluguel|quintoandar|quinto\s*andar|imobiliaria|imobiliária|enel|cemig|copel|cpfl|light\s*serv|eletropaulo|sabesp|cedae|sanepar|comgas|comgás|naturgy|iptu|leroy\s*merlin|telhanorte|cec\s|tok\s*stok|mobly|madeiramadeira|camicado|casa\s*video)\b/i,
+  },
+  {
+    categoryName: "Lazer",
+    pattern:
+      /\b(cinemark|kinoplex|uci\s*cinema|ingresso\.com|sympla|eventim|ticketmaster|latam|gol\s*linhas|azul\s*linhas|airbnb|booking\.com|decolar|hoteis\.com|hotel|pousada|resort|parque|teatro|show|steam|playstation|xbox|nintendo|riot\s*games|petz|cobasi)\b/i,
+  },
+  {
+    categoryName: "Compras",
+    pattern:
+      /\b(mercadolivre|mercado\s*livre|melicidade|amazon\s*br|amazon\.com|shopee|shein|aliexpress|magalu|magazine\s*luiza|casas\s*bahia|fast\s*shop|kabum|pichau|kalunga|zara|renner|riachuelo|c&a|hering|centauro|decathlon|nike|adidas|sephora|boticario|boticário|natura|granado|arezzo|schutz|farm\s*rio|animale|vivara|apple\s*store|samsung)\b/i,
+  },
+];
 
 export interface AutoCategorizeResult {
   categorizedByRules: number;
@@ -95,8 +139,8 @@ function matchesRule(
 function merchantGroupKey(type: string, rawDescription: string): string {
   const normalized = rawDescription
     .toLowerCase()
-    .replace(/\b\d{1,2}\s*\/\s*\d{1,2}\b/g, "") // remove parcelas 3/12
-    .replace(/\b\d{4,}\b/g, "") // remove códigos/filiais numéricas longas
+    .replace(/\b\d{1,2}\s*\/\s*\d{1,2}\b/g, "")
+    .replace(/\b\d{4,}\b/g, "")
     .replace(/[^a-zà-ú0-9\s*]/gi, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -106,12 +150,12 @@ function merchantGroupKey(type: string, rawDescription: string): string {
 }
 
 /**
- * Camada 1: Aplica regras determinísticas do workspace em lote (agrupando UPDATEs por regra).
+ * Camada 1 (Regras personalizadas) + Camada 2 (Dicionário Inteligente BR local — 0ms, custo zero).
  */
 export async function applyWorkspaceRules(
   workspaceId: string
 ): Promise<number> {
-  const [rules, uncategorized] = await Promise.all([
+  const [rules, wsCategories, uncategorized] = await Promise.all([
     db
       .select()
       .from(categorizationRules)
@@ -119,7 +163,16 @@ export async function applyWorkspaceRules(
       .orderBy(asc(categorizationRules.priority)),
     db
       .select({
+        id: categories.id,
+        name: categories.name,
+        kind: categories.kind,
+      })
+      .from(categories)
+      .where(eq(categories.workspaceId, workspaceId)),
+    db
+      .select({
         id: transactions.id,
+        type: transactions.type,
         rawDescription: transactions.rawDescription,
         cleanDescription: transactions.cleanDescription,
       })
@@ -133,15 +186,25 @@ export async function applyWorkspaceRules(
       ),
   ]);
 
-  if (rules.length === 0 || uncategorized.length === 0) return 0;
+  if (uncategorized.length === 0) return 0;
 
-  // Agrupa IDs por regra para fazer 1 único UPDATE por regra no Neon
-  const idsByRule = new Map<string, string[]>();
-  const ruleMap = new Map(rules.map((r) => [r.id, r]));
+  const catIdByName = new Map(
+    wsCategories.map((c) => [c.name.toLowerCase(), c.id])
+  );
+
+  // Agrupa IDs por (categoryId + cleanNameOverride) para fazer 1 único UPDATE por grupo no Neon
+  const updatesMap = new Map<
+    string,
+    { categoryId: string; cleanNameOverride: string | null; ids: string[] }
+  >();
   let matchedCount = 0;
 
   for (const tx of uncategorized) {
-    const rule = rules.find((r) =>
+    let matchedCatId: string | null = null;
+    let cleanOverride: string | null = null;
+
+    // 1. Regras personalizadas do usuário têm prioridade máxima
+    const userRule = rules.find((r) =>
       matchesRule(
         tx.rawDescription,
         tx.cleanDescription,
@@ -149,43 +212,65 @@ export async function applyWorkspaceRules(
         r.matchType
       )
     );
-    if (!rule) continue;
+    if (userRule) {
+      matchedCatId = userRule.categoryId;
+      cleanOverride = userRule.cleanNameOverride;
+    } else if (tx.type === "expense") {
+      // 2. Dicionário Inteligente BR local (custo zero!)
+      const dictRule = BR_MERCHANT_DICTIONARY.find(
+        (d) => d.pattern.test(tx.rawDescription) || d.pattern.test(tx.cleanDescription)
+      );
+      if (dictRule) {
+        matchedCatId = catIdByName.get(dictRule.categoryName.toLowerCase()) ?? null;
+      }
+    }
 
-    const list = idsByRule.get(rule.id) ?? [];
-    list.push(tx.id);
-    idsByRule.set(rule.id, list);
+    if (!matchedCatId) continue;
+
+    const bucketKey = `${matchedCatId}|${cleanOverride ?? ""}`;
+    const existing = updatesMap.get(bucketKey);
+    if (existing) {
+      existing.ids.push(tx.id);
+    } else {
+      updatesMap.set(bucketKey, {
+        categoryId: matchedCatId,
+        cleanNameOverride: cleanOverride,
+        ids: [tx.id],
+      });
+    }
     matchedCount += 1;
   }
 
-  for (const [ruleId, ids] of idsByRule.entries()) {
-    const rule = ruleMap.get(ruleId);
-    if (!rule || ids.length === 0) continue;
-
-    await db
-      .update(transactions)
-      .set({
-        categoryId: rule.categoryId,
-        ...(rule.cleanNameOverride
-          ? { cleanDescription: rule.cleanNameOverride }
-          : {}),
-        categorizedBy: "rule",
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(transactions.workspaceId, workspaceId),
-          inArray(transactions.id, ids)
-        )
-      );
+  for (const bucket of updatesMap.values()) {
+    // Atualiza em chunks de 200 IDs para manter o SQL leve no Neon
+    for (let i = 0; i < bucket.ids.length; i += 200) {
+      const chunk = bucket.ids.slice(i, i + 200);
+      await db
+        .update(transactions)
+        .set({
+          categoryId: bucket.categoryId,
+          ...(bucket.cleanNameOverride
+            ? { cleanDescription: bucket.cleanNameOverride }
+            : {}),
+          categorizedBy: "rule",
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(transactions.workspaceId, workspaceId),
+            inArray(transactions.id, chunk)
+          )
+        );
+    }
   }
 
   return matchedCount;
 }
 
 interface GeminiGroupItem {
-  k: string; // group key index ("g0", "g1", ...)
-  c: string | null; // categoryId
-  n?: string; // cleanDescription
+  k: string;
+  c: string | null;
+  n?: string;
 }
 
 async function callGeminiWithFallback(
@@ -214,10 +299,10 @@ async function callGeminiWithFallback(
         msg.includes("429") ||
         msg.includes("404") ||
         msg.includes("UNAVAILABLE") ||
+        msg.includes("NOT_FOUND") ||
         msg.includes("RESOURCE_EXHAUSTED");
 
       if (!isRetryable) throw err;
-      // Continua para o próximo modelo gratuito no fallback
     }
   }
 
@@ -225,15 +310,15 @@ async function callGeminiWithFallback(
 }
 
 /**
- * Camada 1 (Regras) + Camada 2 (Google Gemini agrupado por estabelecimento + fallback de modelos).
+ * Pipeline Híbrido completo:
+ * 1. Regras do usuário + Dicionário Inteligente BR local (0ms, R$ 0)
+ * 2. Google Gemini (gemini-3.8-flash) agrupado por estabelecimento único (até 120 grupos/chamada)
  */
 export async function runAutoCategorization(
   workspaceId: string
 ): Promise<AutoCategorizeResult> {
-  // Camada 1: Regras rápidas (0ms, custo zero)
   const categorizedByRules = await applyWorkspaceRules(workspaceId);
 
-  // Busca somente os campos necessários das transações sem categoria
   const pending = await db
     .select({
       id: transactions.id,
@@ -269,7 +354,6 @@ export async function runAutoCategorization(
     };
   }
 
-  // Agrupa por estabelecimento único para economizar ~80% dos tokens e classificar centenas de txs em 1 chamada!
   const groupsMap = new Map<
     string,
     { type: string; sample: string; txIds: string[] }
@@ -289,8 +373,10 @@ export async function runAutoCategorization(
     }
   }
 
-  // Envia até 80 estabelecimentos únicos por chamada (facilmente cobre 250–500 transações reais!)
-  const groupEntries = Array.from(groupsMap.values()).slice(0, 80);
+  // Ordena grupos pelos mais frequentes primeiro (classifica o máximo de transações por chamada!)
+  const groupEntries = Array.from(groupsMap.values())
+    .sort((a, b) => b.txIds.length - a.txIds.length)
+    .slice(0, 120);
 
   const wsCategories = await db
     .select({
@@ -303,13 +389,6 @@ export async function runAutoCategorization(
 
   const validCategoryIds = new Set(wsCategories.map((c) => c.id));
 
-  // Payload super compacto para reduzir latência e uso de tokens
-  const compactCats = wsCategories.map((c) => ({
-    id: c.id,
-    name: c.name,
-    kind: c.kind,
-  }));
-
   const compactItems = groupEntries.map((g, idx) => ({
     k: `g${idx}`,
     t: g.type,
@@ -318,7 +397,7 @@ export async function runAutoCategorization(
 
   const prompt = `Classifique cada estabelecimento bancário brasileiro em UMA categoria da lista (respeitando kind="expense" para t="expense" e kind="income" para t="income") e limpe o nome do estabelecimento (remova códigos de maquininha como PG*, MP*, EC*, números de filial).
 
-Categorias: ${JSON.stringify(compactCats)}
+Categorias: ${JSON.stringify(wsCategories)}
 
 Itens: ${JSON.stringify(compactItems)}
 
