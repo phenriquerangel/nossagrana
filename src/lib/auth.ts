@@ -20,6 +20,25 @@ const DEFAULT_CATEGORIES = [
 ] as const;
 
 export const auth = betterAuth({
+  trustedOrigins: (request) => {
+    const origins: string[] = [];
+    if (process.env.BETTER_AUTH_URL) {
+      origins.push(process.env.BETTER_AUTH_URL);
+    }
+    // Em ambiente local (dev), permite login pelo celular na mesma rede Wi-Fi (192.168.x.x, 10.x.x.x, *.local)
+    if (process.env.NODE_ENV !== "production") {
+      const origin = request?.headers.get("origin");
+      if (
+        origin &&
+        /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|[a-z0-9-]+\.local)(:\d+)?$/i.test(
+          origin
+        )
+      ) {
+        origins.push(origin);
+      }
+    }
+    return origins;
+  },
   database: drizzleAdapter(db, {
     provider: "pg",
     schema: {
