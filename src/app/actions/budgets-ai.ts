@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import {
   budgets,
+  categories,
   categorizationRules,
   transactions,
   workspaceIntegrations,
@@ -297,4 +298,58 @@ export async function saveWorkspaceGeminiKeyAction(apiKey: string) {
 
   revalidateAll();
   return { ok: true, removed: false };
+}
+
+const categorySchema = z.object({
+  name: z.string().min(2).max(48),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#10b981"),
+  kind: z.enum(["expense", "income"]).default("expense"),
+});
+
+export async function createCategoryAction(formData: FormData) {
+  const { activeWorkspace } = await requireWorkspaceContext();
+  if (!activeWorkspace) {
+    return { ok: false, error: "Workspace ativo não encontrado." };
+  }
+
+  const parsed = categorySchema.safeParse({
+    name: formData.get("name"),
+    color: formData.get("color") || "#10b981",
+    kind: formData.get("kind") || "expense",
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: "Informe um nome válido para a categoria." };
+  }
+
+  await db.insert(categories).values({
+    workspaceId: activeWorkspace.workspaceId,
+    name: parsed.data.name.trim(),
+    color: parsed.data.color,
+    kind: parsed.data.kind,
+    icon: "tag",
+    isSystem: false,
+  });
+
+  revalidateAll();
+  return { ok: true };
+}
+
+export async function deleteCategoryAction(categoryId: string) {
+  const { activeWorkspace } = await requireWorkspaceContext();
+  if (!activeWorkspace) {
+    return { ok: false, error: "Workspace ativo não encontrado." };
+  }
+
+  await db
+    .delete(categories)
+    .where(
+      and(
+        eq(categories.id, categoryId),
+        eq(categories.workspaceId, activeWorkspace.workspaceId)
+      )
+    );
+
+  revalidateAll();
+  return { ok: true };
 }

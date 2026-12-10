@@ -12,23 +12,37 @@ import {
 import { db } from "@/db";
 import { bankAccounts, categories, transactions } from "@/db/schema";
 import { requireWorkspaceContext } from "@/lib/workspace";
+import { getWorkspacePluggySummary } from "@/app/actions/integrations";
 import { AppShell } from "@/components/app-shell";
-import { SyncMockControls } from "@/components/sync-mock-controls";
+import { MonthSelector } from "@/components/month-selector";
+import { DashboardSyncButton } from "@/components/dashboard-sync-button";
+import { DashboardCharts } from "@/components/dashboard-charts";
+import { FinancialAssistant } from "@/components/financial-assistant";
 import {
+  addMonths,
   formatBRL,
   formatDateBR,
   formatYearMonth,
   getCurrentYearMonth,
 } from "@/lib/utils";
 
-export default async function DashboardPage() {
+interface DashboardPageProps {
+  searchParams: Promise<{ month?: string }>;
+}
+
+export default async function DashboardPage({
+  searchParams,
+}: DashboardPageProps) {
   const { user, activeWorkspace } = await requireWorkspaceContext();
 
   const workspaceId = activeWorkspace?.workspaceId ?? "";
   const workspaceName = activeWorkspace?.workspaceName ?? "Meu Workspace";
   const currentMonth = getCurrentYearMonth();
+  const params = await searchParams;
+  const requestedMonth =
+    params.month && /^\d{4}-\d{2}$/.test(params.month) ? params.month : null;
 
-  const [accountsList, allWsTxs, wsCategories] = workspaceId
+  const [accountsList, allWsTxs, wsCategories, pluggySummary] = workspaceId
     ? await Promise.all([
         db
           .select()
@@ -43,10 +57,11 @@ export default async function DashboardPage() {
           .select()
           .from(categories)
           .where(eq(categories.workspaceId, workspaceId)),
+        getWorkspacePluggySummary(workspaceId),
       ])
-    : [[], [], []];
+    : [[], [], [], { configured: false, clientIdHint: null, itemIds: [] }];
 
-  // Prefere o mês atual; se vazio, pega o mês mais recente <= mês atual (evitando pular para parcelas futuras)
+  // Se o usuário escolheu um mês na URL, respeita; senão prefere o mês atual ou o mais recente <= atual
   const hasCurrentMonthTxs = allWsTxs.some(
     (t) => t.billingMonth === currentMonth
   );
@@ -55,9 +70,10 @@ export default async function DashboardPage() {
     .filter((m) => m <= currentMonth)
     .sort()
     .at(-1);
-  const displayMonth = hasCurrentMonthTxs
-    ? currentMonth
-    : (latestPastOrCurrent ?? currentMonth);
+
+  const displayMonth =
+    requestedMonth ??
+    (hasCurrentMonthTxs ? currentMonth : (latestPastOrCurrent ?? currentMonth));
 
   const monthTxs = allWsTxs.filter((t) => t.billingMonth === displayMonth);
 
@@ -85,6 +101,48 @@ export default async function DashboardPage() {
   const monthCardsCents = monthTxs
     .filter((t) => t.type === "expense" && cardAccountIds.has(t.bankAccountId))
     .reduce((sum, t) => sum + t.amountCents, 0);
+
+  // Gráfico 1: Gastos por Categoria no mês selecionado
+  const catTotals = new Map<string, number>();
+  for (const tx of monthTxs) {
+    if (tx.type !== "expense") continue;
+    const key = tx.categoryId ?? "uncategorized";
+    catTotals.set(key, (catTotals.get(key) ?? 0) + tx.amountCents);
+  }
+
+  const categorySpend = Array.from(catTotals.entries())
+    .map(([key, totalCents]) => {
+      const cat = key === "uncategorized" ? null : categoryMap.get(key);
+      return {
+        categoryId: key,
+        name: cat?.name ?? "Sem categoria",
+        color: cat?.color ?? "#71717a",
+        totalCents,
+        pct:
+          monthExpenseCents > 0
+            ? Math.round((totalCents / monthExpenseCents) * 100)
+            : 0,
+      };
+    })
+    .sort((a, b) => b.totalCents - a.totalCents);
+
+  // Gráfico 2: Evolução dos últimos 6 meses até displayMonth
+  const monthlyTrend = Array.from({ length: 6 }, (_, i) => {
+    const ym = addMonths(displayMonth, i - 5);
+    let incomeCents = 0;
+    let expenseCents = 0;
+    for (const tx of allWsTxs) {
+      if (tx.billingMonth !== ym) continue;
+      if (tx.type === "income") incomeCents += tx.amountCents;
+      if (tx.type === "expense") expenseCents += tx.amountCents;
+    }
+    return {
+      month: ym,
+      incomeCents,
+      expenseCents,
+      isCurrent: ym === displayMonth,
+    };
+  });
 
   const hasMockData = accountsList.some((a) =>
     a.externalId?.startsWith("mock-")
@@ -114,7 +172,13 @@ export default async function DashboardPage() {
               • {workspaceName}
             </p>
           </div>
-          <SyncMockControls hasMockData={hasMockData} />
+          <div className="flex flex-wrap items-center gap-2">
+            <MonthSelector basePath="/" month={displayMonth} />
+            <DashboardSyncButton
+              pluggyConfigured={pluggySummary.configured}
+              hasMockData={hasMockData}
+            />
+          </div>
         </div>
 
         {/* KPI Cards */}
@@ -180,9 +244,18 @@ export default async function DashboardPage() {
           </div>
         </div>
 
-        {/* Two-column section: Contas/Cartões + Últimas Transações */}
+        {/* Gráficos: Categorias + Evolução 6 Meses */}
+        <DashboardCharts
+          categorySpend={categorySpend}
+          monthlyTrend={monthlyTrend}
+          displayMonth={displayMonth}
+        />
+
+        {/* Assistente Financeiro com Gemini */}
+        <FinancialAssistant />
+
+        {/* Contas/Cartões + Últimas Transações */}
         <div className="grid gap-6 lg:grid-cols-5">
-          {/* Contas e Cartões */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm lg:col-span-2 dark:border-zinc-800 dark:bg-zinc-900/70">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Contas & Cartões</h2>
@@ -197,9 +270,7 @@ export default async function DashboardPage() {
 
             {accountsList.length === 0 ? (
               <p className="mt-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                Nenhuma conta conectada ainda. Clique em{" "}
-                <strong>Carregar dados de teste (Mock BR)</strong> acima para
-                explorar!
+                Nenhuma conta conectada ainda.
               </p>
             ) : (
               <div className="mt-4 space-y-2.5">
@@ -208,7 +279,8 @@ export default async function DashboardPage() {
                   const cardSpent = isCard
                     ? monthTxs
                         .filter(
-                          (t) => t.bankAccountId === acc.id && t.type === "expense"
+                          (t) =>
+                            t.bankAccountId === acc.id && t.type === "expense"
                         )
                         .reduce((s, t) => s + t.amountCents, 0)
                     : acc.balanceCents;
@@ -257,28 +329,31 @@ export default async function DashboardPage() {
             )}
           </div>
 
-          {/* Últimas Transações */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm lg:col-span-3 dark:border-zinc-800 dark:bg-zinc-900/70">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Últimas Transações</h2>
+              <h2 className="text-sm font-semibold">
+                Últimas Transações ({formatYearMonth(displayMonth)})
+              </h2>
               <Link
-                href="/transacoes"
+                href={`/transacoes?month=${displayMonth}`}
                 className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
               >
-                Ver extrato completo
+                Ver extrato do mês
                 <ArrowRight className="h-3 w-3" />
               </Link>
             </div>
 
             {recentTxs.length === 0 ? (
               <p className="mt-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                Sem movimentações neste mês. Sincronize os dados de teste ou
-                importe um arquivo OFX/CSV no Extrato.
+                Sem movimentações neste mês. Use as setas acima para navegar por
+                outros meses.
               </p>
             ) : (
               <div className="mt-4 divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {recentTxs.map((tx) => {
-                  const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : null;
+                  const cat = tx.categoryId
+                    ? categoryMap.get(tx.categoryId)
+                    : null;
                   const acc = accountMap.get(tx.bankAccountId);
                   const isIgnored =
                     tx.type === "transfer" || tx.type === "bill_payment";
@@ -323,7 +398,11 @@ export default async function DashboardPage() {
                               : "text-zinc-900 dark:text-zinc-100"
                         }`}
                       >
-                        {tx.type === "income" ? "+" : tx.type === "expense" ? "-" : ""}
+                        {tx.type === "income"
+                          ? "+"
+                          : tx.type === "expense"
+                            ? "-"
+                            : ""}
                         {formatBRL(tx.amountCents)}
                       </p>
                     </div>

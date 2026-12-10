@@ -12,7 +12,9 @@ import {
   Wand2,
 } from "lucide-react";
 import {
+  createCategoryAction,
   createRuleAction,
+  deleteCategoryAction,
   deleteRuleAction,
   runAutoCategorizeAction,
   saveWorkspaceGeminiKeyAction,
@@ -41,7 +43,20 @@ export interface SimpleCategory {
   id: string;
   name: string;
   kind: string;
+  color: string;
+  isSystem: boolean;
 }
+
+const COLOR_PALETTE = [
+  "#10b981",
+  "#3b82f6",
+  "#8b5cf6",
+  "#ec4899",
+  "#f97316",
+  "#eab308",
+  "#06b6d4",
+  "#ef4444",
+];
 
 interface BudgetsViewProps {
   currentMonth: string;
@@ -73,6 +88,8 @@ export function BudgetsView({
   const [showGeminiConfig, setShowGeminiConfig] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [showRuleForm, setShowRuleForm] = useState(false);
+  const [showCatForm, setShowCatForm] = useState(false);
+  const [selectedColor, setSelectedColor] = useState(COLOR_PALETTE[0]);
 
   const totalBudgeted = budgetRows.reduce((s, b) => s + b.limitCents, 0);
   const totalSpentInBudgeted = budgetRows
@@ -152,6 +169,22 @@ export function BudgetsView({
     });
   }
 
+  function handleCreateCategory(formData: FormData) {
+    formData.set("color", selectedColor);
+    startTransition(async () => {
+      const res = await createCategoryAction(formData);
+      if (res.ok) {
+        setShowCatForm(false);
+      }
+    });
+  }
+
+  function handleDeleteCategory(categoryId: string) {
+    startTransition(async () => {
+      await deleteCategoryAction(categoryId);
+    });
+  }
+
   return (
     <div className="space-y-6">
       {/* Resumo Geral de Orçamento */}
@@ -201,11 +234,71 @@ export function BudgetsView({
 
       {/* Limites por Categoria */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
-        <h2 className="text-sm font-semibold">Limites por Categoria</h2>
-        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-          Digite o limite mensal em reais e clique em Salvar (deixe vazio ou 0
-          para remover o limite).
-        </p>
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold">Limites por Categoria</h2>
+            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+              Digite o limite mensal em reais e clique em Salvar (0 remove o limite).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowCatForm((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Nova categoria
+          </button>
+        </div>
+
+        {showCatForm && (
+          <form
+            action={handleCreateCategory}
+            className="mt-3 space-y-3 rounded-xl border border-emerald-200 bg-zinc-50 p-3.5 dark:border-emerald-900/50 dark:bg-zinc-950"
+          >
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              <input
+                name="name"
+                required
+                placeholder="Nome (ex: Pets, Viagens, Educação)"
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-emerald-500 sm:col-span-2 dark:border-zinc-800 dark:bg-zinc-900"
+              />
+              <select
+                name="kind"
+                defaultValue="expense"
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900"
+              >
+                <option value="expense">Despesa</option>
+                <option value="income">Receita</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {COLOR_PALETTE.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setSelectedColor(hex)}
+                    aria-label={`Cor ${hex}`}
+                    className={`h-5 w-5 rounded-full transition ${
+                      selectedColor === hex
+                        ? "ring-2 ring-zinc-900 ring-offset-2 dark:ring-white dark:ring-offset-zinc-950"
+                        : ""
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+              <button
+                type="submit"
+                disabled={isPending}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Criar categoria
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="mt-4 divide-y divide-zinc-100 dark:divide-zinc-800/70">
           {budgetRows.map((row) => {
@@ -226,6 +319,16 @@ export function BudgetsView({
                       style={{ backgroundColor: row.color }}
                     />
                     <span className="text-sm font-medium">{row.categoryName}</span>
+                    {!allCategories.find((c) => c.id === row.categoryId)?.isSystem && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(row.categoryId)}
+                        title="Remover categoria personalizada"
+                        className="rounded p-0.5 text-zinc-400 hover:text-red-500"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                     {isOver && (
                       <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
                         <AlertTriangle className="h-3 w-3" />

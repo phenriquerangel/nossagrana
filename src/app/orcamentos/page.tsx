@@ -10,13 +10,24 @@ import { requireWorkspaceContext } from "@/lib/workspace";
 import { resolveGeminiApiKey } from "@/lib/ai/categorizer";
 import { AppShell } from "@/components/app-shell";
 import { BudgetsView } from "@/components/budgets-view";
+import { MonthSelector } from "@/components/month-selector";
 import { formatYearMonth, getCurrentYearMonth } from "@/lib/utils";
 
-export default async function OrcamentosPage() {
+interface OrcamentosPageProps {
+  searchParams: Promise<{ month?: string }>;
+}
+
+export default async function OrcamentosPage({
+  searchParams,
+}: OrcamentosPageProps) {
   const { user, activeWorkspace } = await requireWorkspaceContext();
   const workspaceId = activeWorkspace?.workspaceId ?? "";
   const workspaceName = activeWorkspace?.workspaceName ?? "Meu Workspace";
-  const currentMonth = getCurrentYearMonth();
+  const params = await searchParams;
+  const displayMonth =
+    params.month && /^\d{4}-\d{2}$/.test(params.month)
+      ? params.month
+      : getCurrentYearMonth();
 
   const [wsCategories, wsBudgets, monthExpenses, wsRules, uncatTxs, geminiKey] =
     workspaceId
@@ -32,7 +43,7 @@ export default async function OrcamentosPage() {
             .where(
               and(
                 eq(budgets.workspaceId, workspaceId),
-                eq(budgets.month, currentMonth)
+                eq(budgets.month, displayMonth)
               )
             ),
           db
@@ -41,7 +52,7 @@ export default async function OrcamentosPage() {
             .where(
               and(
                 eq(transactions.workspaceId, workspaceId),
-                eq(transactions.billingMonth, currentMonth),
+                eq(transactions.billingMonth, displayMonth),
                 eq(transactions.type, "expense")
               )
             ),
@@ -103,24 +114,30 @@ export default async function OrcamentosPage() {
       workspaceId={workspaceId}
     >
       <div className="space-y-5">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            Orçamentos & IA — {formatYearMonth(currentMonth)}
-          </h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Defina seus limites mensais por categoria e automatize a
-            classificação com Regras + Google Gemini.
-          </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              Orçamentos & IA — {formatYearMonth(displayMonth)}
+            </h1>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              Defina limites mensais, crie categorias personalizadas e
+              automatize a classificação com Gemini.
+            </p>
+          </div>
+          <MonthSelector basePath="/orcamentos" month={displayMonth} />
         </div>
 
         <BudgetsView
-          currentMonth={currentMonth}
+          key={displayMonth}
+          currentMonth={displayMonth}
           budgetRows={budgetRows}
           rules={ruleRows}
           allCategories={wsCategories.map((c) => ({
             id: c.id,
             name: c.name,
             kind: c.kind,
+            color: c.color,
+            isSystem: c.isSystem,
           }))}
           uncategorizedCount={uncatTxs.length}
           geminiConfigured={Boolean(geminiKey)}
