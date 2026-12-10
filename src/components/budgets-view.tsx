@@ -109,7 +109,9 @@ export function BudgetsView({
           );
         } else {
           setAiFeedback(
-            `Concluído! ${r.categorizedByRules} por regras + ${r.categorizedByGemini} pelo Gemini (${r.remainingUncategorized} pendente(s)).`
+            `Concluído! ${r.categorizedByRules} por regras + ${r.categorizedByGemini} pelo Gemini${
+              r.modelUsed ? ` (${r.modelUsed})` : ""
+            } • ${r.remainingUncategorized} pendente(s).`
           );
         }
       }
