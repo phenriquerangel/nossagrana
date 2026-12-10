@@ -19,6 +19,8 @@ export async function requireWorkspaceContext() {
       workspaceId: workspaces.id,
       workspaceName: workspaces.name,
       workspaceSlug: workspaces.slug,
+      sharedSplitLabel: workspaces.sharedSplitLabel,
+      sharedSplitPercent: workspaces.sharedSplitPercent,
       role: workspaceMembers.role,
     })
     .from(workspaceMembers)

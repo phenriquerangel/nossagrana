@@ -76,6 +76,10 @@ export const workspaces = pgTable("workspaces", {
   name: text("name").notNull(),
   slug: varchar("slug", { length: 64 }).notNull().unique(),
   currency: varchar("currency", { length: 3 }).notNull().default("BRL"),
+  sharedSplitLabel: varchar("shared_split_label", { length: 48 })
+    .notNull()
+    .default("Casa Rafa"),
+  sharedSplitPercent: integer("shared_split_percent").notNull().default(30),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -300,5 +304,28 @@ export const budgets = pgTable(
       table.categoryId,
       table.month
     ),
+  ]
+);
+
+export const monthlyPlanItems = pgTable(
+  "monthly_plan_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    month: varchar("month", { length: 7 }).notNull(), // 'YYYY-MM'
+    kind: varchar("kind", { length: 24 }).notNull(), // 'income' | 'fixed_expense' | 'variable_expense' | 'receivable'
+    name: text("name").notNull(),
+    amountCents: bigint("amount_cents", { mode: "number" }).notNull().default(0),
+    isShared: boolean("is_shared").notNull().default(false),
+    isSettled: boolean("is_settled").notNull().default(false),
+    notes: text("notes"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("monthly_plan_ws_month_idx").on(table.workspaceId, table.month),
   ]
 );

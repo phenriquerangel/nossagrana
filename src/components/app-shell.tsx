@@ -11,6 +11,7 @@ import {
   LogOut,
   Layers,
   Wallet,
+  CalendarCheck2,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggle } from "./theme-toggle";
@@ -26,6 +27,7 @@ interface AppShellProps {
 
 const NAV_ITEMS = [
   { href: "/", label: "Visão Geral", icon: LayoutDashboard },
+  { href: "/planejamento", label: "Planejamento", icon: CalendarCheck2 },
   { href: "/transacoes", label: "Extrato", icon: ArrowLeftRight },
   { href: "/cartoes", label: "Cartões", icon: CreditCard },
   { href: "/orcamentos", label: "Orçamentos", icon: PieChart },
