@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import {
   Wallet,
   CreditCard,
@@ -28,7 +28,7 @@ export default async function DashboardPage() {
   const workspaceName = activeWorkspace?.workspaceName ?? "Meu Workspace";
   const currentMonth = getCurrentYearMonth();
 
-  const [accountsList, monthTxs, wsCategories] = workspaceId
+  const [accountsList, allWsTxs, wsCategories] = workspaceId
     ? await Promise.all([
         db
           .select()
@@ -37,12 +37,7 @@ export default async function DashboardPage() {
         db
           .select()
           .from(transactions)
-          .where(
-            and(
-              eq(transactions.workspaceId, workspaceId),
-              eq(transactions.billingMonth, currentMonth)
-            )
-          )
+          .where(eq(transactions.workspaceId, workspaceId))
           .orderBy(desc(transactions.transactionDate), desc(transactions.createdAt)),
         db
           .select()
@@ -50,6 +45,21 @@ export default async function DashboardPage() {
           .where(eq(categories.workspaceId, workspaceId)),
       ])
     : [[], [], []];
+
+  // Prefere o mês atual; se vazio, pega o mês mais recente <= mês atual (evitando pular para parcelas futuras)
+  const hasCurrentMonthTxs = allWsTxs.some(
+    (t) => t.billingMonth === currentMonth
+  );
+  const latestPastOrCurrent = allWsTxs
+    .map((t) => t.billingMonth)
+    .filter((m) => m <= currentMonth)
+    .sort()
+    .at(-1);
+  const displayMonth = hasCurrentMonthTxs
+    ? currentMonth
+    : (latestPastOrCurrent ?? currentMonth);
+
+  const monthTxs = allWsTxs.filter((t) => t.billingMonth === displayMonth);
 
   const categoryMap = new Map(wsCategories.map((c) => [c.id, c]));
   const accountMap = new Map(accountsList.map((a) => [a.id, a]));
@@ -99,7 +109,7 @@ export default async function DashboardPage() {
             <p className="text-sm text-zinc-500 dark:text-zinc-400">
               Resumo consolidado de{" "}
               <span className="font-medium text-zinc-900 dark:text-zinc-200">
-                {formatYearMonth(currentMonth)}
+                {formatYearMonth(displayMonth)}
               </span>{" "}
               • {workspaceName}
             </p>

@@ -5,6 +5,16 @@ export const metadata: Metadata = {
   title: "NossaGrana — Finanças Inteligentes",
   description:
     "Controle financeiro automático para casal e família com Open Finance e IA.",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "NossaGrana",
+  },
 };
 
 export const viewport: Viewport = {

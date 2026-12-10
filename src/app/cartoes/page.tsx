@@ -43,28 +43,36 @@ export default async function CartoesPage() {
   const cardMap = new Map(cards.map((c) => [c.id, c]));
   const cardTxs = wsTxs.filter((t) => cardMap.has(t.bankAccountId));
 
-  // Compras parceladas ativas no mês atual
+  // Prefere o mês atual; se vazio, pega o mês mais recente <= mês atual (evitando pular para parcelas futuras em 2027)
+  const pastOrCurrentMonths = cardTxs
+    .map((t) => t.billingMonth)
+    .filter((m) => m <= currentMonth)
+    .sort();
+  const displayMonth = cardTxs.some((t) => t.billingMonth === currentMonth)
+    ? currentMonth
+    : (pastOrCurrentMonths.at(-1) ?? currentMonth);
+
+  // Compras parceladas ativas no mês exibido
   const activeInstallments = cardTxs.filter(
     (t) =>
-      t.billingMonth === currentMonth &&
+      t.billingMonth === displayMonth &&
       t.installmentNumber !== null &&
       t.installmentTotal !== null &&
       t.installmentTotal > 1
   );
 
-  // Projeção dos próximos 6 meses (Regime de Caixa!)
+  // Projeção dos próximos 6 meses (usa parcelas futuras reais do banco quando disponíveis; senão projeta)
   const forecastMonths = Array.from({ length: 6 }, (_, i) => {
-    const ym = addMonths(currentMonth, i);
+    const ym = addMonths(displayMonth, i);
 
-    if (i === 0) {
-      // Mês atual: soma todas as despesas de cartão no mês
-      const totalCents = cardTxs
-        .filter((t) => t.billingMonth === ym)
-        .reduce((s, t) => s + t.amountCents, 0);
-      return { month: ym, totalCents, isCurrent: true };
+    const realMonthCents = cardTxs
+      .filter((t) => t.billingMonth === ym)
+      .reduce((s, t) => s + t.amountCents, 0);
+
+    if (i === 0 || realMonthCents > 0) {
+      return { month: ym, totalCents: realMonthCents, isCurrent: i === 0 };
     }
 
-    // Meses futuros: soma todas as parcelas que ainda estarão ativas daqui a `i` meses
     const projectedCents = activeInstallments.reduce((sum, tx) => {
       const currentNum = tx.installmentNumber ?? 1;
       const totalNum = tx.installmentTotal ?? 1;
@@ -112,7 +120,7 @@ export default async function CartoesPage() {
               const currentBillCents = cardTxs
                 .filter(
                   (t) =>
-                    t.bankAccountId === card.id && t.billingMonth === currentMonth
+                    t.bankAccountId === card.id && t.billingMonth === displayMonth
                 )
                 .reduce((s, t) => s + t.amountCents, 0);
 
@@ -144,7 +152,7 @@ export default async function CartoesPage() {
                   <div className="mt-5 flex items-baseline justify-between">
                     <div>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        Fatura {formatYearMonth(currentMonth)}
+                        Fatura {formatYearMonth(displayMonth)}
                       </p>
                       <p className="text-2xl font-bold tracking-tight">
                         {formatBRL(currentBillCents)}

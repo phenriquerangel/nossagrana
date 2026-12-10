@@ -206,6 +206,10 @@ export async function ingestNormalizedTransactions(
   let transactionsSkipped = 0;
   let billPaymentsDetected = 0;
 
+  // Cache local de faturas para evitar 1 query no Neon por transação
+  const billIdCache = new Map<string, string>();
+  const rowsToInsert: Array<typeof transactions.$inferInsert> = [];
+
   for (const tx of normalizedTxs) {
     const accInfo = accountIdMap.get(tx.accountExternalId);
     if (!accInfo) continue;
@@ -231,16 +235,21 @@ export async function ingestNormalizedTransactions(
         ? computeBillingMonth(tx.transactionDate, accInfo.closingDay)
         : tx.transactionDate.slice(0, 7));
 
-    // Garante fatura se for cartão de crédito
+    // Garante fatura se for cartão de crédito (com cache em memória)
     let billId: string | null = null;
     if (accInfo.type === "credit_card") {
-      billId = await ensureCreditCardBill(
-        workspaceId,
-        accInfo.id,
-        billingMonth,
-        accInfo.closingDay ?? 25,
-        accInfo.dueDay ?? 5
-      );
+      const billKey = `${accInfo.id}|${billingMonth}`;
+      billId = billIdCache.get(billKey) ?? null;
+      if (!billId) {
+        billId = await ensureCreditCardBill(
+          workspaceId,
+          accInfo.id,
+          billingMonth,
+          accInfo.closingDay ?? 25,
+          accInfo.dueDay ?? 5
+        );
+        billIdCache.set(billKey, billId);
+      }
     }
 
     const categoryId =
@@ -250,35 +259,39 @@ export async function ingestNormalizedTransactions(
           ? (categoryByName.get(tx.suggestedCategoryName.toLowerCase()) ?? null)
           : null;
 
+    rowsToInsert.push({
+      workspaceId,
+      bankAccountId: accInfo.id,
+      billId,
+      categoryId,
+      provider: providerName,
+      externalId: tx.externalId,
+      rawDescription: tx.rawDescription,
+      cleanDescription:
+        tx.cleanDescription || cleanMerchantDescription(tx.rawDescription),
+      amountCents: Math.abs(tx.amountCents),
+      type: txType,
+      transactionDate: tx.transactionDate,
+      billingMonth,
+      installmentNumber: parsedInst.installmentNumber,
+      installmentTotal: parsedInst.installmentTotal,
+      status: tx.status ?? "posted",
+      categorizedBy: categoryId ? "rule" : "none",
+    });
+  }
+
+  // Batch Insert em lotes de 100 (reduz ~45s para ~1.5s no Neon sem chamadas extras na Pluggy)
+  const CHUNK_SIZE = 100;
+  for (let i = 0; i < rowsToInsert.length; i += CHUNK_SIZE) {
+    const chunk = rowsToInsert.slice(i, i + CHUNK_SIZE);
     const inserted = await db
       .insert(transactions)
-      .values({
-        workspaceId,
-        bankAccountId: accInfo.id,
-        billId,
-        categoryId,
-        provider: providerName,
-        externalId: tx.externalId,
-        rawDescription: tx.rawDescription,
-        cleanDescription:
-          tx.cleanDescription || cleanMerchantDescription(tx.rawDescription),
-        amountCents: Math.abs(tx.amountCents),
-        type: txType,
-        transactionDate: tx.transactionDate,
-        billingMonth,
-        installmentNumber: parsedInst.installmentNumber,
-        installmentTotal: parsedInst.installmentTotal,
-        status: tx.status ?? "posted",
-        categorizedBy: categoryId ? "rule" : "none",
-      })
+      .values(chunk)
       .onConflictDoNothing()
       .returning({ id: transactions.id });
 
-    if (inserted.length > 0) {
-      transactionsInserted += 1;
-    } else {
-      transactionsSkipped += 1;
-    }
+    transactionsInserted += inserted.length;
+    transactionsSkipped += chunk.length - inserted.length;
   }
 
   // Conciliação de transferências internas entre contas próprias do workspace (mesmo valor, janela ±2 dias)

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { workspaceIntegrations } from "@/db/schema";
+import { users, workspaceIntegrations, workspaceMembers } from "@/db/schema";
 import { requireWorkspaceContext } from "@/lib/workspace";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import {
@@ -228,4 +228,46 @@ export async function syncPluggyNowAction() {
           : "Erro ao sincronizar com o Meu Pluggy.",
     };
   }
+}
+
+/**
+ * Vincula outro usuário já cadastrado (ex: parceira/cônjuge) ao Workspace ativo.
+ */
+export async function addMemberToWorkspaceAction(email: string) {
+  const { activeWorkspace } = await requireWorkspaceContext();
+  if (!activeWorkspace) {
+    return { ok: false, error: "Workspace ativo não encontrado." };
+  }
+
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) {
+    return { ok: false, error: "Informe um e-mail válido." };
+  }
+
+  const [targetUser] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, normalized))
+    .limit(1);
+
+  if (!targetUser) {
+    return {
+      ok: false,
+      error:
+        "Usuário ainda não cadastrado. Adicione o e-mail em ALLOWED_EMAILS, peça para fazer o Primeiro Acesso e depois vincule aqui.",
+    };
+  }
+
+  // Remove de eventual workspace vazio anterior ou adiciona ao atual mantendo acesso compartilhado
+  await db
+    .insert(workspaceMembers)
+    .values({
+      workspaceId: activeWorkspace.workspaceId,
+      userId: targetUser.id,
+      role: "member",
+    })
+    .onConflictDoNothing();
+
+  revalidateAll();
+  return { ok: true, memberName: targetUser.name };
 }

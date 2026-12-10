@@ -1,0 +1,18 @@
+{
+  "name": "NossaGrana — Finanças Inteligentes",
+  "short_name": "NossaGrana",
+  "description": "Controle financeiro automático para casal e família com Open Finance e IA.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#059669",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
