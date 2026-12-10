@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import type { BankSyncProvider, NormalizedTransaction } from "./types";
 import { cleanMerchantDescription, parseInstallment } from "./ofx-parser";
+import { applyWorkspaceRules } from "@/lib/ai/categorizer";
 
 const BILL_PAYMENT_REGEX =
   /pag(amento)?\s*(de\s*)?fatura|fatura\s*cart(a|ã)o|pgto\s*fatura/i;
@@ -282,6 +283,9 @@ export async function ingestNormalizedTransactions(
 
   // Conciliação de transferências internas entre contas próprias do workspace (mesmo valor, janela ±2 dias)
   const transfersDetected = await reconcileInternalTransfers(workspaceId);
+
+  // Aplica regras determinísticas aprendidas do workspace em transações novas
+  await applyWorkspaceRules(workspaceId);
 
   // Recalcula totais das faturas de cartão
   await recalculateBillTotals(workspaceId);

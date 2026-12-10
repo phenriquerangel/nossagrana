@@ -9,12 +9,14 @@ import {
   X,
   CheckCircle2,
   Loader2,
+  Sparkles,
 } from "lucide-react";
 import {
   createManualTransactionAction,
   importOfxCsvAction,
   updateTransactionCategoryAction,
 } from "@/app/actions/finance";
+import { learnRuleFromTransactionAction } from "@/app/actions/budgets-ai";
 import { formatBRL, formatDateBR } from "@/lib/utils";
 
 export interface TxItem {
@@ -30,6 +32,7 @@ export interface TxItem {
   installmentNumber: number | null;
   installmentTotal: number | null;
   provider: string;
+  categorizedBy?: string;
 }
 
 export interface AccountOption {
@@ -62,6 +65,11 @@ export function TransactionsView({
   const [showManualForm, setShowManualForm] = useState(false);
   const [showImportForm, setShowImportForm] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [recentChange, setRecentChange] = useState<{
+    txId: string;
+    pattern: string;
+    categoryId: string;
+  } | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const accountMap = useMemo(
@@ -95,9 +103,33 @@ export function TransactionsView({
     });
   }, [transactions, search, accountFilter, typeFilter]);
 
-  function handleCategoryChange(txId: string, newCatId: string) {
+  function handleCategoryChange(tx: TxItem, newCatId: string) {
+    setFeedback(null);
+    if (newCatId) {
+      setRecentChange({
+        txId: tx.id,
+        pattern: tx.cleanDescription,
+        categoryId: newCatId,
+      });
+    } else {
+      setRecentChange(null);
+    }
     startTransition(async () => {
-      await updateTransactionCategoryAction(txId, newCatId || null);
+      await updateTransactionCategoryAction(tx.id, newCatId || null);
+    });
+  }
+
+  function handleLearnRule() {
+    if (!recentChange) return;
+    const { pattern, categoryId } = recentChange;
+    setRecentChange(null);
+    startTransition(async () => {
+      const res = await learnRuleFromTransactionAction(pattern, categoryId);
+      if (res.ok) {
+        setFeedback(
+          `Regra aprendida para "${pattern}"! Aplicada a ${res.updatedCount ?? 1} transação(ões).`
+        );
+      }
     });
   }
 
@@ -387,6 +419,12 @@ export function TransactionsView({
                           {tx.installmentNumber}/{tx.installmentTotal}
                         </span>
                       )}
+                      {tx.categorizedBy === "gemini" && (
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          IA
+                        </span>
+                      )}
                       {isIgnored && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                           <Repeat className="h-2.5 w-2.5" />
@@ -406,21 +444,35 @@ export function TransactionsView({
 
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
                     {!isIgnored && (
-                      <select
-                        value={tx.categoryId ?? ""}
-                        onChange={(e) =>
-                          handleCategoryChange(tx.id, e.target.value)
-                        }
-                        aria-label="Categoria da transação"
-                        className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
-                      >
-                        <option value="">Sem categoria</option>
-                        {categories.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={tx.categoryId ?? ""}
+                          onChange={(e) =>
+                            handleCategoryChange(tx, e.target.value)
+                          }
+                          aria-label="Categoria da transação"
+                          className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+                        >
+                          <option value="">Sem categoria</option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        {recentChange?.txId === tx.id && (
+                          <button
+                            type="button"
+                            onClick={handleLearnRule}
+                            disabled={isPending}
+                            title="Criar regra automática para este estabelecimento"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            Sempre
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     <p
