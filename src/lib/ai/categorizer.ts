@@ -9,11 +9,14 @@ import {
 } from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 
-// Modelo mais recente recomendado pela API do Google primeiro, com fallback gratuito
+// Cascata com os modelos reais disponíveis na API (gemini-4-hydrogen primeiro!)
 const GEMINI_MODEL_FALLBACK = [
+  "gemini-4-hydrogen",
+  "gemini-flash-lite-latest",
+  "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-flash",
+  "gemini-3.7-flash",
+  "gemma-4-26b-a4b-it",
 ] as const;
 
 // Dicionário inteligente BR (custo zero, 0ms) para resolver a maior parte do extrato antes de chamar o Gemini
@@ -282,15 +285,22 @@ async function callGeminiWithFallback(
 
   for (const model of GEMINI_MODEL_FALLBACK) {
     try {
+      const isGemma = model.startsWith("gemma-");
       const response = await ai.models.generateContent({
         model,
         contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.1,
-        },
+        config: isGemma
+          ? { temperature: 0.1 }
+          : {
+              responseMimeType: "application/json",
+              temperature: 0.1,
+            },
       });
-      return { text: response.text?.trim() ?? "[]", modelUsed: model };
+      const cleaned = (response.text?.trim() ?? "[]")
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      return { text: cleaned, modelUsed: model };
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
