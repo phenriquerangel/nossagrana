@@ -1,27 +1,49 @@
-import { eq } from "drizzle-orm";
-import { Layers, ShieldCheck, KeyRound, Users } from "lucide-react";
+import { and, eq } from "drizzle-orm";
+import { Layers, Users } from "lucide-react";
 import { db } from "@/db";
-import { users, workspaceMembers } from "@/db/schema";
+import { syncConnections, users, workspaceMembers } from "@/db/schema";
 import { requireWorkspaceContext } from "@/lib/workspace";
+import { getWorkspacePluggySummary } from "@/app/actions/integrations";
 import { AppShell } from "@/components/app-shell";
+import { IntegrationsView } from "@/components/integrations-view";
 
 export default async function ConfiguracoesPage() {
   const { user, activeWorkspace } = await requireWorkspaceContext();
   const workspaceId = activeWorkspace?.workspaceId ?? "";
   const workspaceName = activeWorkspace?.workspaceName ?? "Meu Workspace";
 
-  const members = workspaceId
-    ? await db
-        .select({
-          id: users.id,
-          name: users.name,
-          email: users.email,
-          role: workspaceMembers.role,
-        })
-        .from(workspaceMembers)
-        .innerJoin(users, eq(workspaceMembers.userId, users.id))
-        .where(eq(workspaceMembers.workspaceId, workspaceId))
-    : [];
+  const [members, pluggySummary, pluggyConn] = workspaceId
+    ? await Promise.all([
+        db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            role: workspaceMembers.role,
+          })
+          .from(workspaceMembers)
+          .innerJoin(users, eq(workspaceMembers.userId, users.id))
+          .where(eq(workspaceMembers.workspaceId, workspaceId)),
+        getWorkspacePluggySummary(workspaceId),
+        db
+          .select({ lastSyncedAt: syncConnections.lastSyncedAt })
+          .from(syncConnections)
+          .where(
+            and(
+              eq(syncConnections.workspaceId, workspaceId),
+              eq(syncConnections.provider, "pluggy")
+            )
+          )
+          .limit(1),
+      ])
+    : [[], { configured: false, clientIdHint: null, itemIds: [] }, []];
+
+  const lastSyncedAt = pluggyConn[0]?.lastSyncedAt
+    ? new Intl.DateTimeFormat("pt-BR", {
+        dateStyle: "short",
+        timeStyle: "short",
+      }).format(pluggyConn[0].lastSyncedAt)
+    : null;
 
   return (
     <AppShell
@@ -34,7 +56,8 @@ export default async function ConfiguracoesPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Configurações</h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Gestão do Workspace (Account ID), membros e integrações criptografadas.
+            Gestão do Workspace (Account ID), membros e Open Finance via Meu
+            Pluggy.
           </p>
         </div>
 
@@ -84,22 +107,12 @@ export default async function ConfiguracoesPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <KeyRound className="h-4 w-4 text-amber-500" />
-            <span>Integrações por Workspace (Fase 4)</span>
-          </div>
-          <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            Na Fase 4 você poderá cadastrar as credenciais do{" "}
-            <strong>Meu Pluggy (Open Finance)</strong> e da{" "}
-            <strong>Google Gemini API</strong> direto por aqui — salvas no
-            Neon com criptografia AES-256-GCM e isoladas para este Workspace.
-          </p>
-          <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            <ShieldCheck className="h-4 w-4" />
-            Criptografia AES-256-GCM já ativa no servidor
-          </p>
-        </div>
+        <IntegrationsView
+          pluggyConfigured={pluggySummary.configured}
+          clientIdHint={pluggySummary.clientIdHint}
+          itemIds={pluggySummary.itemIds}
+          lastSyncedAt={lastSyncedAt}
+        />
       </div>
     </AppShell>
   );
